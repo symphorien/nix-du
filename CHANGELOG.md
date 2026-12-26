@@ -1,3 +1,6 @@
+v1.2.6:
+* I forgot to bump the version field in Cargo.toml in v1.2.5
+
 v1.2.5:
 * fix tests with rustc 1.100
 * update dependencies

@@ -744,7 +744,7 @@ dependencies = [
 
 [[package]]
 name = "nix-du"
-version = "1.2.4"
+version = "1.2.6"
 dependencies = [
  "assert_cmd",
  "bindgen",

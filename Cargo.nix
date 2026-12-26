@@ -2280,7 +2280,7 @@ rec {
       };
       "nix-du" = rec {
         crateName = "nix-du";
-        version = "1.2.4";
+        version = "1.2.6";
         edition = "2018";
         crateBin = [
           {
