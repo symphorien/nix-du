@@ -288,7 +288,7 @@ macro_rules! dec_test {
  * order". Design your testcases wisely.
  * - same thing with `keep`: present edges are not completely specified.
  * - all nodes without incoming edges will be roots.
-******************************/
+ ******************************/
 
 dec_test!(
     keep_outputs = |t| {

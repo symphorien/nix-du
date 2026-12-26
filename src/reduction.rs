@@ -380,7 +380,7 @@ pub fn keep<T: Fn(&DepNode) -> bool>(mut di: DepInfos, filter: T) -> DepInfos {
 
 #[cfg(test)]
 mod tests {
-    use crate::depgraph::*;
+
     use crate::reduction::*;
     use enum_map::enum_map;
     use petgraph::prelude::NodeIndex;
