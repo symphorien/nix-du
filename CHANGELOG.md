@@ -1,3 +1,7 @@
+v1.2.5:
+* fix tests with rustc 1.100
+* update dependencies
+
 v1.2.4:
 * nix 2.34, lix 2.94 support
 
