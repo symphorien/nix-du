@@ -10,7 +10,8 @@ use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::RwLock;
-use walkdir::{DirEntryExt, WalkDir};
+use walkdir::os::unix::DirEntryExt;
+use walkdir::WalkDir;
 
 #[derive(Debug, Copy, Clone)]
 enum Owner {

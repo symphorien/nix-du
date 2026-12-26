@@ -15,16 +15,16 @@ debug = true
 [build-dependencies]
 cc = "1.0"
 pkg-config = "0.3"
-bindgen = "0.72"
-versions = "7"
+bindgen = "0.73"
+versions = "8"
 
 [dependencies]
 petgraph = "0.8"
 fixedbitset = "0.5"
 bytesize = "2"
 scarlet = "1"
-walkdir = "2"
-enum-map = "2"
+walkdir = "3"
+enum-map = "3"
 rayon = "1"
 dashmap = "6"
 indicatif = "0.18"

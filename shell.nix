@@ -5,7 +5,7 @@ let
 in
 pkgs.mkShell {
   inputsFrom = [ nix-du nix-du.tested ];
-  nativeBuildInputs = with pkgs; [ rust-analyzer rustfmt cargo-outdated crate2nix clang-tools ];
+  nativeBuildInputs = with pkgs; [ rust-analyzer rustfmt crate2nix clang-tools cargo-watch ];
 
   RUST_BACKTRACE=1;
 }
