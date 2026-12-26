@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: LGPL-3.0
 
+use assert_cmd::cmd::Command;
 use bytesize::ByteSize;
-use cli_test_dir::ExpectStatus;
-use cli_test_dir::OutputExt;
-use cli_test_dir::TestDir;
 use petgraph::prelude::*;
 use petgraph::visit::IntoNodeReferences;
 use std::fs;
 use std::os::unix::fs::symlink;
-use std::path::PathBuf;
-use std::process::Command;
+use std::path::{Path, PathBuf};
+use tempfile::TempDir;
 
-fn setup_nix_env(mut c: Command, t: &TestDir) -> Command {
-    let store_root = t.path("nixstore");
+fn setup_nix_env(mut c: Command, t: &TempDir) -> Command {
+    let store_root = t.path().join("nixstore");
 
     // directories
     for &(key, value) in &[
@@ -44,15 +42,15 @@ fn setup_nix_env(mut c: Command, t: &TestDir) -> Command {
     c
 }
 
-pub fn call(exe: &'static str, t: &TestDir) -> Command {
+pub fn call(exe: &'static str, t: &TempDir) -> Command {
     let mut c = setup_nix_env(Command::new(exe), t);
-    c.current_dir(t.path("."));
+    c.current_dir(t.path());
     c
 }
 
-pub fn call_self(t: &TestDir) -> Command {
-    let mut c = setup_nix_env(t.cmd(), t);
-    c.current_dir(t.path("."));
+pub fn call_self(t: &TempDir) -> Command {
+    let mut c = setup_nix_env(Command::cargo_bin("nix-du").unwrap(), t);
+    c.current_dir(t.path());
     c
 }
 
@@ -64,17 +62,24 @@ pub struct Class {
     count: u16,
 }
 pub type Output = petgraph::graph::Graph<Class, ()>;
-pub fn prepare_store(spec: &Specification, nix_conf: &'static str, t: &TestDir) {
+pub fn prepare_store(spec: &Specification, nix_conf: &'static str, t: &TempDir) {
     let shell = which::which("sh").unwrap_or_else(|_| PathBuf::from("/bin/sh"));
-    t.create_file("nixstore/etc/nix.conf", nix_conf);
+    std::fs::create_dir_all(t.path().join("nixstore/etc")).unwrap();
+    std::fs::write(t.path().join("nixstore/etc/nix.conf"), nix_conf).unwrap();
     let mut content = format!(
         "{{ shell }}:
     with import {} {{ inherit shell; }};
     rec {{
     ",
-        t.src_path("tests")
+        // man cargo-test guarantees
+        //
+        // > The working directory when running each unit and integration test
+        // is set to the root directory of the package the test belongs to`
+        Path::new("tests")
             .join("nix")
             .join("template.nix")
+            .canonicalize()
+            .unwrap()
             .to_string_lossy()
     );
     for (id, drv) in spec.node_references() {
@@ -90,9 +95,9 @@ pub fn prepare_store(spec: &Specification, nix_conf: &'static str, t: &TestDir) 
     }
     content += "\n}";
     println!("Derivation: {}", &content);
-    let pkgs = t.path("pkgs.nix");
-    t.create_file(&pkgs, content);
-    let roots_dir = t.path("roots");
+    let pkgs = t.path().join("pkgs.nix");
+    std::fs::write(&pkgs, content).unwrap();
+    let roots_dir = t.path().join("roots");
     fs::create_dir_all(&roots_dir).unwrap();
     for root in spec.externals(petgraph::Direction::Incoming) {
         println!("Building {}", spec[root]);
@@ -110,30 +115,37 @@ pub fn prepare_store(spec: &Specification, nix_conf: &'static str, t: &TestDir) 
             .arg(&roots_dir.join(spec[root]))
             .arg("--show-trace");
         println!("running command {:?}", &cmd);
-        cmd.expect_success();
+        cmd.assert().success();
         let x = call("nix-store", t)
             .arg("-q")
             .arg("--tree")
             .arg(&roots_dir.join(spec[root]))
-            .expect_success()
-            .stdout;
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
         println!("{}", String::from_utf8_lossy(&x));
         let x = call("nix-store", t)
             .arg("--gc")
             .arg("--print-roots")
-            .expect_success()
-            .stdout;
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
         println!("{}", String::from_utf8_lossy(&x));
     }
 }
 
-fn check_syntax<T: AsRef<[u8]>>(out: T, t: &TestDir) {
-    let temp = t.path("out.dot");
-    t.create_file(&temp, out);
+fn check_syntax<T: AsRef<[u8]>>(out: T, t: &TempDir) {
+    let temp = t.path().join("out.dot");
+    std::fs::write(&temp, out).unwrap();
     Command::new("dot")
         .arg("-o/dev/null")
         .arg(temp)
-        .expect_success();
+        .assert()
+        .success();
 }
 
 pub fn parse_out(out: String) -> Output {
@@ -169,23 +181,25 @@ pub fn parse_out(out: String) -> Output {
 }
 
 /// Returns the drv path corresponding to this realised derivation
-fn drv_for(file: &str, t: &TestDir) -> String {
+fn drv_for(file: &str, t: &TempDir) -> String {
     let raw = call("nix-store", &t)
         .arg("--query")
         .arg("--deriver")
         .arg(file)
-        .expect_success();
-    let res = raw.stdout_str().trim();
+        .assert()
+        .success();
+    let res = String::from_utf8(raw.get_output().stdout.clone()).unwrap();
+    let res = res.trim();
     fs::metadata(res).expect("drv file does not exist");
     res.into()
 }
 
 /// Makes a root `rootname` pointing to `store_path`
-fn make_root(store_path: impl AsRef<std::path::Path>, rootname: &str, t: &TestDir) {
-    symlink(store_path.as_ref(), t.path("roots").join(rootname)).unwrap();
+fn make_root(store_path: impl AsRef<std::path::Path>, rootname: &str, t: &TempDir) {
+    symlink(store_path.as_ref(), t.path().join("roots").join(rootname)).unwrap();
     symlink(
-        t.path("roots").join(rootname),
-        t.path("nixstore/var/nix/gcroots").join(rootname),
+        t.path().join("roots").join(rootname),
+        t.path().join("nixstore/var/nix/gcroots").join(rootname),
     )
     .unwrap();
 }
@@ -211,16 +225,17 @@ fn assert_matches(got: &Output, expected: &Output) {
     assert_matches_one_of(got, &[expected])
 }
 
-pub fn run_and_parse<'a>(args: &'a [&'a str], t: &'a TestDir) -> Output {
+pub fn run_and_parse<'a>(args: &'a [&'a str], t: &'a TempDir) -> Output {
     let process = call_self(&t)
         .arg("--dump")
         .arg("/dev/stderr")
         .args(args)
-        .expect_success();
-    let out = String::from_utf8_lossy(&process.stdout);
-    let err = String::from_utf8_lossy(&process.stderr);
+        .assert()
+        .success();
+    let out = String::from_utf8_lossy(&process.get_output().stdout);
+    let err = String::from_utf8_lossy(&process.get_output().stderr);
     println!("Got output:\n{}\n{}", &err, &out);
-    check_syntax(&process.stdout, &t);
+    check_syntax(&process.get_output().stdout, &t);
     parse_out(out.into_owned())
 }
 
@@ -258,7 +273,7 @@ macro_rules! dec_test {
     ($name:ident = | $tname:ident | $inner:block) => {
         #[test]
         fn $name() {
-            let $tname = cli_test_dir::TestDir::new("nix-du", stringify!($name));
+            let $tname = tempfile::tempdir().unwrap();
 
             $inner
         }
@@ -284,12 +299,16 @@ dec_test!(
         let drv_for_foo = drv_for("roots/foo", &t);
         make_root(dbg!(&drv_for_foo), "drvroot", &t);
         // now remove foo, so foo is only kept because of drvroot -> foo.drv
-        std::fs::remove_file(t.path("roots/foo")).expect("cannot remove roots/blih");
+        std::fs::remove_file(t.path().join("roots/foo")).expect("cannot remove roots/blih");
         let live_ = call("nix-store", &t)
             .arg("--gc")
             .arg("--print-live")
-            .expect_success();
-        let live = live_.stdout_str();
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let live = String::from_utf8(live_).unwrap();
         println!("Alive paths: {}", live);
         assert!(live.contains("-foo\n"));
         // the derivation still points to foo and bar, so they are alive
@@ -309,8 +328,8 @@ dec_test!(
         let drv_for_foo = drv_for("roots/foo", &t);
         make_root(dbg!(&drv_for_foo), "drvroot", &t);
         // to disambiguate, rename the root to foo
-        let foo_store_path = std::fs::read_link(t.path("roots/foo")).unwrap();
-        std::fs::remove_file(t.path("roots/foo")).expect("cannot remove roots/blih");
+        let foo_store_path = std::fs::read_link(t.path().join("roots/foo")).unwrap();
+        std::fs::remove_file(t.path().join("roots/foo")).expect("cannot remove roots/blih");
         make_root(foo_store_path, "fooroot", &t);
 
         dec_out!(expected = (drvroot 0, fooroot 0, foo 1;
@@ -480,7 +499,7 @@ dec_test!(
               coucou -> foo)); // coucou != foo == bar
 
         prepare_store(&spec, "", &t);
-        call("nix-store", &t).arg("--optimise").expect_success();
+        call("nix-store", &t).arg("--optimise").assert().success();
 
         let real1 = run_and_parse(&["-O1"], &t);
         let realauto = run_and_parse(&[], &t);
@@ -506,9 +525,9 @@ dec_test!(
               baz -> qux, qux -> frob));
 
         prepare_store(&optimised, "", &t);
-        call("nix-store", &t).arg("--optimise").expect_success();
+        call("nix-store", &t).arg("--optimise").assert().success();
         prepare_store(&not_optimised, "", &t);
-        std::fs::remove_file(t.path("roots/blih")).expect("cannot remove roots/blih");
+        std::fs::remove_file(t.path().join("roots/blih")).expect("cannot remove roots/blih");
 
         let real1 = run_and_parse(&["-O1"], &t);
 
@@ -548,8 +567,12 @@ dec_test!(
         // find the store path of d
         let out = call("nix-store", &t)
             .args(&["--gc", "--print-live"])
-            .expect_success();
-        let txt: &str = &String::from_utf8_lossy(&out.stdout);
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let txt: &str = &String::from_utf8_lossy(&out);
         let mut path: Option<String> = None;
         for line in txt.lines() {
             if line.starts_with("/") && line.ends_with("-d") {
@@ -570,14 +593,14 @@ dec_test!(
 
         // don't keep derivations to keep things simple
         prepare_store(&spec, "keep-derivations = false\n", &t);
-        call("nix-store", &t).arg("--optimise").expect_success();
+        call("nix-store", &t).arg("--optimise").assert().success();
 
         dec_out!(expected = (foo 1;));
         // if nix-du were was reading the whole store, it would deduplicate foo and bar
         // we would get shared_something
         // this test checks we only read the closure of the root
 
-        let path = t.path("roots/coucou");
+        let path = t.path().join("roots/coucou");
         let root = path.to_string_lossy();
         let real = run_and_parse(&["-O2", "-r", &root], &t);
         assert_matches(&real, &expected);
